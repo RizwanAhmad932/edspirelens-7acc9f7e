@@ -1,6 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { callBackupAi, getFirecrawlKey, firecrawlSearch, officialSites, adminClient } from "../_shared/backupAi.ts";
+import { callBackupAi, getFirecrawlKey, firecrawlSearch, officialSites, adminClient, reviewQuizIndependently } from "../_shared/backupAi.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -273,10 +273,11 @@ function buildBody(model: string, messages: any[], tools?: any[], toolChoice?: a
   return body;
 }
 
-function shapedResponse(payload: any) {
+function shapedResponse(payload: any, provider = "") {
   return {
     ok: true,
     status: 200,
+    headers: new Headers(provider ? { "x-ai-provider": provider } : undefined),
     json: async () => payload,
   } as unknown as Response;
 }
@@ -339,7 +340,10 @@ async function aiCall(
       } catch {
         break;
       }
-      if (isUsable(payload)) return shapedResponse(payload);
+      if (isUsable(payload)) {
+        const provider = model.startsWith("google/") ? "gemini" : model.startsWith("openai/") ? "openai" : "gateway";
+        return shapedResponse(payload, provider);
+      }
       console.error(`Model ${model} returned an unusable answer — escalating`);
       break; // next model
     }
@@ -347,7 +351,11 @@ async function aiCall(
 
   // Built-in AI exhausted — try the admin's own backup keys.
   const backup = await callBackupAi(withRigor(messages), tools, toolChoice);
-  if (backup) return shapedResponse(backup);
+  if (backup) {
+    const provider = String(backup.__aiProvider || "");
+    delete backup.__aiProvider;
+    return shapedResponse(backup, provider);
+  }
 
   return lastResp ?? shapedResponse({ choices: [{ message: { content: "" } }] });
 }
@@ -427,6 +435,7 @@ async function aiCallDeep(apiKey: string, messages: any[], tools?: any[], toolCh
     return {
       ok: true,
       status: 200,
+      headers: new Headers({ "x-ai-provider": "openai" }),
       json: async () => shaped,
     } as unknown as Response;
   } catch (e) {
@@ -712,7 +721,8 @@ ${transcriptText.substring(0, 35000)}`,
       }
 
       const quiz = parseToolResponse(await quizResponse.json());
-      return new Response(JSON.stringify(quiz), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
+      const reviewedQuiz = await reviewQuizIndependently(quiz, quizResponse.headers?.get("x-ai-provider") || null);
+      return new Response(JSON.stringify(reviewedQuiz), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
     }
 
     if (action === "generate-infographic") {

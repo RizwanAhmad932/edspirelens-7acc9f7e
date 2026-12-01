@@ -84,6 +84,11 @@ export interface QuizQuestion {
   topic?: string;
   timestamp?: string;
   confidence?: number;
+  aiReview?: {
+    status: "needs_check" | "no_obvious_issue";
+    note: string;
+    reviewer: string;
+  };
 }
 
 export interface Flashcard {

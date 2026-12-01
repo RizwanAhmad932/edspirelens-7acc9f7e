@@ -1,0 +1,2 @@
+ALTER TABLE public.ai_provider_keys DROP CONSTRAINT IF EXISTS ai_provider_keys_provider_check;
+ALTER TABLE public.ai_provider_keys ADD CONSTRAINT ai_provider_keys_provider_check CHECK (provider IN ('openai','gemini','anthropic','openrouter','firecrawl','groq'));

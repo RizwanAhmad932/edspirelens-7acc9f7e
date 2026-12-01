@@ -1,8 +1,9 @@
 // Admin-managed backup AI keys + web search keys.
 // Keys live in public.ai_provider_keys, readable only by the service role.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { attachQuestionReviews, parseQuestionReviews } from "./quizReview.ts";
 
-export type Provider = "openai" | "gemini" | "anthropic" | "openrouter" | "firecrawl";
+export type Provider = "openai" | "gemini" | "anthropic" | "openrouter" | "firecrawl" | "groq";
 
 export const DEFAULT_MODELS: Record<Provider, string> = {
   openai: "gpt-4o-mini",
@@ -10,12 +11,14 @@ export const DEFAULT_MODELS: Record<Provider, string> = {
   anthropic: "claude-3-5-haiku-latest",
   openrouter: "openai/gpt-4o-mini",
   firecrawl: "",
+  groq: "openai/gpt-oss-20b",
 };
 
 const COMPAT_URLS: Partial<Record<Provider, string>> = {
   openai: "https://api.openai.com/v1/chat/completions",
   gemini: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
   openrouter: "https://openrouter.ai/api/v1/chat/completions",
+  groq: "https://api.groq.com/openai/v1/chat/completions",
 };
 
 export function adminClient() {
@@ -58,11 +61,11 @@ function textOf(content: any): string {
 /** Call one provider. Returns a chat-completions-shaped payload, or throws. */
 export async function callProvider(
   provider: Provider, apiKey: string, model: string,
-  messages: any[], tools?: any[], toolChoice?: any,
+  messages: any[], tools?: any[], toolChoice?: any, timeoutMs = 90_000,
 ): Promise<any> {
   const useModel = model || DEFAULT_MODELS[provider];
   const ctrl = new AbortController();
-  const t = setTimeout(() => ctrl.abort(), 90_000);
+  const t = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
     if (provider === "anthropic") {
       const system = messages.filter((m) => m.role === "system").map((m) => textOf(m.content)).join("\n\n");
@@ -121,14 +124,14 @@ function usable(p: any) {
 
 /** Try every enabled admin backup key in priority order. */
 export async function callBackupAi(messages: any[], tools?: any[], toolChoice?: any): Promise<any | null> {
-  const keys = await loadKeys(["openai", "gemini", "anthropic", "openrouter"]);
+  const keys = await loadKeys(["openai", "gemini", "anthropic", "openrouter", "groq"]);
   for (const k of keys) {
     try {
       const payload = await callProvider(k.provider, k.api_key, k.model, messages, tools, toolChoice);
       if (usable(payload)) {
         await mark(k.id, true);
         console.log(`Backup AI served by ${k.provider}`);
-        return payload;
+        return { ...payload, __aiProvider: k.provider };
       }
       await mark(k.id, false, "Empty answer");
     } catch (e) {
@@ -137,6 +140,49 @@ export async function callBackupAi(messages: any[], tools?: any[], toolChoice?: 
     }
   }
   return null;
+}
+
+/** Adds a bounded second-opinion check without changing source-backed confidence or answer keys. */
+export async function reviewQuizIndependently(quiz: any, sourceProvider: string | null): Promise<any> {
+  const questions = Array.isArray(quiz?.questions) ? quiz.questions : [];
+  if (!questions.length) return quiz;
+
+  const source = sourceProvider === "google" ? "gemini" : sourceProvider;
+  const reviewProviders: Provider[] = ["groq", "openai", "gemini", "anthropic", "openrouter"];
+  const candidates = (await loadKeys(reviewProviders.filter((provider) => provider !== source))).slice(0, 2);
+  if (!candidates.length) return quiz;
+
+  const reviewBatch = questions.slice(0, 20);
+  const messages = [
+    {
+      role: "system",
+      content: "You are an independent academic quality reviewer. Check each supplied MCQ's stem, options, keyed answer, and explanation for a clear factual, mathematical, ambiguity, or answer-key error. Do not solve by guessing from outside the supplied context. Return JSON only: {\"reviews\":[{\"questionIndex\":0,\"status\":\"needs_check\"|\"no_obvious_issue\",\"note\":\"brief reason\"}]}. Use zero-based indices, include one item per reviewed question, and flag only concrete concerns. Agreement is not proof of correctness.",
+    },
+    {
+      role: "user",
+      content: JSON.stringify(reviewBatch.map((q: any, questionIndex: number) => ({
+        questionIndex, question: q.question, options: q.options,
+        keyedAnswer: q.options?.[q.correctIndex], explanation: q.explanation,
+      }))),
+    },
+  ];
+
+  for (const candidate of candidates) {
+    try {
+      const payload = await callProvider(candidate.provider, candidate.api_key, candidate.model, messages, undefined, undefined, 22_000);
+      const content = payload?.choices?.[0]?.message?.content;
+      const reviews = parseQuestionReviews(content, reviewBatch.length);
+      await mark(candidate.id, true);
+      if (reviews.length) {
+        return attachQuestionReviews(quiz, reviews, candidate.provider);
+      }
+      await mark(candidate.id, false, "Reviewer returned no usable structured checks");
+    } catch (e) {
+      await mark(candidate.id, false, e instanceof Error ? e.message : String(e));
+      console.error(`Independent quiz review failed on ${candidate.provider}`, e);
+    }
+  }
+  return quiz;
 }
 
 /* ---------------- Firecrawl web search ---------------- */

@@ -2,7 +2,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { callProvider, callBackupAi, getFirecrawlKey, firecrawlScrape, DEFAULT_MODELS, type Provider } from "../_shared/backupAi.ts";
 
-const PROVIDERS: Provider[] = ["openai", "gemini", "anthropic", "openrouter", "firecrawl"];
+const PROVIDERS: Provider[] = ["openai", "gemini", "anthropic", "openrouter", "firecrawl", "groq"];
 const json = (b: unknown, status = 200) =>
   new Response(JSON.stringify(b), { status, headers: { ...corsHeadersRef.h, "Content-Type": "application/json" } });
 const corsHeadersRef: { h: Record<string, string> } = { h: {} };

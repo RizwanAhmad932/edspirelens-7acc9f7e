@@ -12,6 +12,7 @@ const PROVIDERS = [
   { id: "gemini", name: "Google Gemini", hint: "gemini-2.5-flash" },
   { id: "anthropic", name: "Anthropic Claude", hint: "claude-3-5-haiku-latest" },
   { id: "openrouter", name: "OpenRouter", hint: "openai/gpt-4o-mini" },
+  { id: "groq", name: "Groq", hint: "openai/gpt-oss-20b" },
   { id: "firecrawl", name: "Firecrawl (web search)", hint: "" },
 ];
 const EXAMS = ["CBSE Board", "ICSE Board", "State Board", "JEE Main", "JEE Advanced", "NEET", "UPSC"];
@@ -86,7 +87,7 @@ export function AiKeysPanel() {
           <KeyRound className="h-5 w-5 text-accent" /> Backup AI keys
         </h3>
         <p className="text-xs text-muted-foreground mt-1">
-          Used only when the built-in AI is busy or out of credits. Tried in order of priority (lowest number first). Keys are stored securely and never shown again.
+          Used when the built-in AI is busy or out of credits, and an independent AI may review quiz questions. Tried in priority order (lowest number first). Keys stay server-side; provider terms and usage limits apply to prompts sent there.
         </p>
       </div>
 

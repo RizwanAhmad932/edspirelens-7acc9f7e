@@ -223,6 +223,16 @@ const QuizPanel = ({ questions, onComplete, videoTitle, analysisId }: QuizPanelP
         </div>
       )}
 
+      {answered && question.aiReview && (
+        <div className="rounded-md border border-border bg-muted/40 p-3 text-xs animate-result-enter" role="note">
+          <p className="font-medium text-foreground">
+            Independent AI second opinion: {question.aiReview.status === "needs_check" ? "please double-check this question" : "no obvious issue flagged"}
+          </p>
+          {question.aiReview.note && <p className="mt-1 text-muted-foreground">{question.aiReview.note}</p>}
+          <p className="mt-1 text-[10px] text-muted-foreground">A second opinion is not proof of correctness.</p>
+        </div>
+      )}
+
       {answered && (
         <Button onClick={handleNext} size="sm" className="w-full gradient-primary text-primary-foreground">
           {currentQ < pool.length - 1 ? "Next question" : "See results"}

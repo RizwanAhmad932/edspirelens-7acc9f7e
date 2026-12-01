@@ -3,3 +3,4 @@
 - Define festival palettes in global CSS and festival metadata in a shared catalog, so previews and live pages use the same theme without duplicating visual values.
 - Keep shared math delimiter parsing in one utility so screen and PDF renderers interpret equations consistently.
 - Render Cram Kit PDFs from browser-rendered HTML, so non-ASCII math symbols and numerical notation do not depend on limited PDF fonts.
+- Keep AI provider endpoints allowlisted server-side; make independent answer review bounded and never treat model agreement as source verification.
