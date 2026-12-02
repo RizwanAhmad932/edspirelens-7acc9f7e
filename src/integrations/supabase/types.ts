@@ -660,6 +660,28 @@ export type Database = {
         }
         Relationships: []
       }
+      video_analysis_cache: {
+        Row: {
+          analysis: Json | null
+          status: string
+          updated_at: string
+          video_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          analysis?: Json | null
+          status?: string
+          updated_at?: string
+          video_id: string
+        }
+        Update: {
+          analysis?: Json | null
+          status?: string
+          updated_at?: string
+          video_id?: string
+        }
+        Relationships: []
+      }
     }
     Views: {
       [_ in never]: never

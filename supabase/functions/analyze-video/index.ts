@@ -1,6 +1,11 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { callBackupAi, getFirecrawlKey, firecrawlSearch, officialSites, adminClient, reviewQuizIndependently } from "../_shared/backupAi.ts";
+import {
+  decideVideoAnalysisCache,
+  type SharedVideoAnalysis,
+  type VideoAnalysisCacheRecord,
+} from "../_shared/videoAnalysisCache.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -112,6 +117,117 @@ function extractVideoId(url: string): string | null {
     if (match) return match[1];
   }
   return null;
+}
+
+const VIDEO_CACHE_WAIT_MS = 105_000;
+const VIDEO_CACHE_POLL_MS = 1_500;
+
+async function readVideoAnalysisCache(supabase: any, videoId: string): Promise<VideoAnalysisCacheRecord | null> {
+  const { data, error } = await supabase
+    .from("video_analysis_cache")
+    .select("status, analysis, updated_at")
+    .eq("video_id", videoId)
+    .maybeSingle();
+  if (error) throw error;
+  return data as VideoAnalysisCacheRecord | null;
+}
+
+type CacheClaimResult =
+  | { kind: "claimed"; claimAt: string }
+  | { kind: "ready"; analysis: SharedVideoAnalysis }
+  | { kind: "wait" };
+
+async function claimVideoAnalysisCache(supabase: any, videoId: string): Promise<CacheClaimResult> {
+  const existing = await readVideoAnalysisCache(supabase, videoId);
+  const decision = decideVideoAnalysisCache(existing);
+
+  if (decision === "reuse" && existing?.analysis) {
+    return { kind: "ready", analysis: existing.analysis };
+  }
+  if (decision === "wait") return { kind: "wait" };
+
+  if (!existing) {
+    const { data, error } = await supabase
+      .from("video_analysis_cache")
+      .insert({ video_id: videoId, status: "processing" })
+      .select("updated_at")
+      .maybeSingle();
+    if (data) return { kind: "claimed", claimAt: data.updated_at };
+    if (error?.code === "23505") return { kind: "wait" };
+    if (error) throw error;
+    return { kind: "wait" };
+  }
+
+  let update = supabase
+    .from("video_analysis_cache")
+    .update({ status: "processing", analysis: null, updated_at: new Date().toISOString() })
+    .eq("video_id", videoId)
+    .eq("status", existing.status);
+  if (existing.status === "processing") {
+    update = update.eq("updated_at", existing.updated_at);
+  }
+  const { data, error } = await update.select("updated_at").maybeSingle();
+  if (error) throw error;
+  if (data) return { kind: "claimed", claimAt: data.updated_at };
+
+  const latest = await readVideoAnalysisCache(supabase, videoId);
+  if (decideVideoAnalysisCache(latest) === "reuse" && latest?.analysis) {
+    return { kind: "ready", analysis: latest.analysis };
+  }
+  return { kind: "wait" };
+}
+
+async function waitForVideoAnalysisCache(supabase: any, videoId: string): Promise<SharedVideoAnalysis | null> {
+  const deadline = Date.now() + VIDEO_CACHE_WAIT_MS;
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, VIDEO_CACHE_POLL_MS));
+    const record = await readVideoAnalysisCache(supabase, videoId);
+    const decision = decideVideoAnalysisCache(record);
+    if (decision === "reuse" && record?.analysis) return record.analysis;
+    if (decision === "claim") return null;
+  }
+  return null;
+}
+
+async function updateVideoAnalysisCache(
+  supabase: any,
+  videoId: string,
+  claimAt: string,
+  status: "ready" | "failed",
+  analysis: SharedVideoAnalysis | null,
+): Promise<void> {
+  const { error } = await supabase
+    .from("video_analysis_cache")
+    .update({ status, analysis, updated_at: new Date().toISOString() })
+    .eq("video_id", videoId)
+    .eq("status", "processing")
+    .eq("updated_at", claimAt);
+  if (error) throw error;
+}
+
+async function saveVideoAnalysisForUser(
+  supabase: any,
+  userId: string,
+  videoUrl: string,
+  analysis: SharedVideoAnalysis,
+): Promise<Response> {
+  const { data: saved, error } = await supabase
+    .from("video_analyses")
+    .insert({
+      video_url: videoUrl,
+      video_title: analysis.title,
+      duration: analysis.duration,
+      summary: analysis.summary,
+      notes: analysis.notes,
+      transcript: analysis.transcript,
+      user_id: userId,
+    })
+    .select()
+    .single();
+  if (error) console.error("Save user history error:", error);
+  return new Response(JSON.stringify({ ...analysis, id: saved?.id }), {
+    headers: { ...corsHeaders, "Content-Type": "application/json" },
+  });
 }
 
 async function fetchYouTubeTranscriptTimed(videoId: string): Promise<TimedSegment[]> {
@@ -496,7 +612,7 @@ Deno.serve(async (req) => {
     const body = await req.json();
     const { videoUrl, action } = body;
     const LOVABLE_API_KEY = Deno.env.get("LOVABLE_API_KEY");
-    if (!LOVABLE_API_KEY) throw new Error("LOVABLE_API_KEY is not configured");
+    if (!LOVABLE_API_KEY && action !== "analyze") throw new Error("LOVABLE_API_KEY is not configured");
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
     const supabaseKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
     const supabase = createClient(supabaseUrl, supabaseKey);
@@ -526,6 +642,38 @@ Deno.serve(async (req) => {
         return new Response(JSON.stringify({ error: "Invalid YouTube URL." }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
       }
 
+      let cacheClaimAt: string | null = null;
+      try {
+        let claim = await claimVideoAnalysisCache(supabase, videoId);
+        if (claim.kind === "ready") {
+          return await saveVideoAnalysisForUser(supabase, userId, videoUrl, claim.analysis);
+        }
+        if (claim.kind === "wait") {
+          const completedAnalysis = await waitForVideoAnalysisCache(supabase, videoId);
+          if (completedAnalysis) {
+            return await saveVideoAnalysisForUser(supabase, userId, videoUrl, completedAnalysis);
+          }
+          claim = await claimVideoAnalysisCache(supabase, videoId);
+          if (claim.kind === "ready") {
+            return await saveVideoAnalysisForUser(supabase, userId, videoUrl, claim.analysis);
+          }
+        }
+        if (claim.kind === "claimed") {
+          cacheClaimAt = claim.claimAt;
+        } else {
+          return new Response(JSON.stringify({
+            error: "ANALYSIS_IN_PROGRESS",
+            message: "This video is already being analyzed. Please try again shortly.",
+          }), { status: 202, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+        }
+      } catch (cacheError) {
+        // The shared cache is an optimization; a cache outage must not block a student's analysis.
+        console.warn("Shared video cache unavailable; analyzing without cache", cacheError);
+        cacheClaimAt = null;
+      }
+
+      try {
+      if (!LOVABLE_API_KEY) throw new Error("LOVABLE_API_KEY is not configured");
       const videoTitle = await getVideoTitle(videoId);
       let timedSegments: TimedSegment[] = [];
       try { timedSegments = await fetchYouTubeTranscriptTimed(videoId); } catch (e) {
@@ -624,30 +772,40 @@ Return:
 
       if (!summaryResponse.ok) {
         const errResp = handleAIError(summaryResponse);
-        if (errResp) return errResp;
+        if (errResp) {
+          if (cacheClaimAt) {
+            try { await updateVideoAnalysisCache(supabase, videoId, cacheClaimAt, "failed", null); }
+            catch (cacheError) { console.warn("Could not release failed video cache claim", cacheError); }
+            cacheClaimAt = null;
+          }
+          return errResp;
+        }
         throw new Error(`AI gateway error: ${summaryResponse.status}`);
       }
 
       const analysis = parseToolResponse(await summaryResponse.json());
       analysis.title = videoTitle;
+      const reusableAnalysis: SharedVideoAnalysis = {
+        title: analysis.title,
+        duration: analysis.duration || null,
+        summary: Array.isArray(analysis.summary) ? analysis.summary : [],
+        notes: Array.isArray(analysis.notes) ? analysis.notes : [],
+        transcript: Array.isArray(analysis.transcript) ? analysis.transcript : [],
+      };
 
-      const { data: saved, error: saveError } = await supabase
-        .from("video_analyses")
-        .insert({
-          video_url: videoUrl,
-          video_title: analysis.title,
-          duration: analysis.duration,
-          summary: analysis.summary,
-          notes: analysis.notes,
-          transcript: analysis.transcript,
-          user_id: userId,
-        })
-        .select()
-        .single();
+      if (cacheClaimAt) {
+        try { await updateVideoAnalysisCache(supabase, videoId, cacheClaimAt, "ready", reusableAnalysis); }
+        catch (cacheError) { console.warn("Could not save shared video analysis", cacheError); }
+      }
 
-      if (saveError) console.error("Save error:", saveError);
-
-      return new Response(JSON.stringify({ ...analysis, id: saved?.id }), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
+      return await saveVideoAnalysisForUser(supabase, userId, videoUrl, reusableAnalysis);
+      } catch (analysisError) {
+        if (cacheClaimAt) {
+          try { await updateVideoAnalysisCache(supabase, videoId, cacheClaimAt, "failed", null); }
+          catch (cacheError) { console.warn("Could not release failed video cache claim", cacheError); }
+        }
+        throw analysisError;
+      }
     }
 
     if (action === "generate-quiz") {

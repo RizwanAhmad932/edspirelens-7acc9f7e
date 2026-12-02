@@ -43,6 +43,13 @@
       "when": 1796093713625,
       "tag": "0005_enable_groq_ai_fallback",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796194578641,
+      "tag": "0006_shared_video_analysis_cache",
+      "breakpoints": true
     }
   ]
 }
