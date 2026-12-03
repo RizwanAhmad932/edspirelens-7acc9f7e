@@ -1,19 +1,18 @@
 import { useState } from "react";
-import { Play, Link, Loader2 } from "lucide-react";
+import { Eye, Link } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
 interface VideoInputProps {
-  onSubmit: (url: string) => void;
-  isLoading: boolean;
+  onPreview: (url: string) => void;
 }
 
-const VideoInput = ({ onSubmit, isLoading }: VideoInputProps) => {
+const VideoInput = ({ onPreview }: VideoInputProps) => {
   const [url, setUrl] = useState("");
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (url.trim()) onSubmit(url.trim());
+    if (url.trim()) onPreview(url.trim());
   };
 
   return (
@@ -25,7 +24,7 @@ const VideoInput = ({ onSubmit, isLoading }: VideoInputProps) => {
             <Link className="absolute left-3 sm:left-4 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
             <Input
               type="url"
-              placeholder="Paste a YouTube URL to analyze..."
+              placeholder="Paste a YouTube link to preview..."
               value={url}
               onChange={(e) => setUrl(e.target.value)}
               className="pl-10 sm:pl-11 pr-4 h-11 sm:h-12 text-sm sm:text-base rounded-xl border-0 bg-transparent shadow-none focus-visible:ring-0 focus-visible:ring-offset-0"
@@ -33,17 +32,10 @@ const VideoInput = ({ onSubmit, isLoading }: VideoInputProps) => {
           </div>
           <Button
             type="submit"
-            disabled={!url.trim() || isLoading}
+            disabled={!url.trim()}
             className="h-11 sm:h-12 px-6 sm:px-8 rounded-xl bg-accent text-accent-foreground font-semibold text-sm sm:text-base shadow-glow hover:opacity-90 active:scale-[0.98] transition-all disabled:opacity-40 disabled:shadow-none shrink-0"
           >
-            {isLoading ? (
-              <Loader2 className="h-5 w-5 animate-spin" />
-            ) : (
-              <>
-                <Play className="h-4 w-4 mr-2" />
-                Analyze
-              </>
-            )}
+            <><Eye className="h-4 w-4 mr-2" />Preview video</>
           </Button>
         </div>
       </div>

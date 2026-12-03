@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback, Suspense, memo } from "react";
 import { lazyRetry } from "@/lib/lazyRetry";
-import { Sparkles, Loader2, LogOut, Shield, TrendingUp, CalendarDays } from "lucide-react";
+import { Sparkles, Loader2, LogOut, Shield, TrendingUp, CalendarDays, X } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
@@ -8,7 +8,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAppLogo } from "@/hooks/use-app-logo";
 import VideoInput from "@/components/VideoInput";
 import YouTubeSearch from "@/components/YouTubeSearch";
-import YouTubeEmbed, { YouTubeEmbedHandle } from "@/components/YouTubeEmbed";
+import YouTubeEmbed, { YouTubeEmbedHandle, extractVideoId } from "@/components/YouTubeEmbed";
 import AudioPlayer from "@/components/AudioPlayer";
 import HistorySection from "@/components/HistorySection";
 import ThemeToggle from "@/components/ThemeToggle";
@@ -36,10 +36,18 @@ const AppDrawer = lazyRetry(() => import("@/components/AppDrawer"), "AppDrawer")
 const TutorialOverlay = lazyRetry(() => import("@/components/TutorialOverlay"), "TutorialOverlay");
 import { shouldShowTutorial } from "@/lib/tutorial";
 
+interface PreviewVideo {
+  url: string;
+  title: string;
+  channel?: string;
+  thumbnail?: string;
+}
+
 const Index = () => {
   const [isLoading, setIsLoading] = useState(false);
   const [lensOpen, setLensOpen] = useState(false);
   const [overlayMode, setOverlayMode] = useState(false);
+  const [selectedVideo, setSelectedVideo] = useState<PreviewVideo | null>(null);
   const [currentAnalysis, setCurrentAnalysis] = useState<VideoAnalysis | null>(null);
   const [quiz, setQuiz] = useState<QuizQuestion[]>([]);
   const [quizLoading, setQuizLoading] = useState(false);
@@ -53,6 +61,11 @@ const Index = () => {
   const navigate = useNavigate();
   const logo = useAppLogo();
   const videoRef = useRef<YouTubeEmbedHandle>(null);
+  const analysisRequestRef = useRef(0);
+  const quizGeneratingRef = useRef<string | null>(null);
+  const flashcardsGeneratingRef = useRef<string | null>(null);
+  const quizGeneratedRef = useRef<string | null>(null);
+  const flashcardsGeneratedRef = useRef<string | null>(null);
   const [videoTime, setVideoTime] = useState(0);
 
   useEffect(() => {
@@ -118,15 +131,46 @@ const Index = () => {
     }
   };
 
+  const handlePreviewVideo = useCallback((video: PreviewVideo) => {
+    if (!extractVideoId(video.url)) {
+      toast.error("Enter a valid YouTube video link.");
+      return;
+    }
+    analysisRequestRef.current += 1;
+    quizGeneratingRef.current = null;
+    flashcardsGeneratingRef.current = null;
+    quizGeneratedRef.current = null;
+    flashcardsGeneratedRef.current = null;
+    setIsLoading(false);
+    setCurrentAnalysis(null);
+    setSelectedVideo(video);
+    setLensOpen(false);
+    setOverlayMode(false);
+    setQuiz([]);
+    setFlashcards([]);
+    setQuizLoading(false);
+    setFlashcardsLoading(false);
+    setVideoTime(0);
+  }, []);
+
+  const handlePreviewUrl = useCallback((url: string) => {
+    handlePreviewVideo({ url, title: "YouTube video" });
+  }, [handlePreviewVideo]);
+
   const handleAnalyze = async (url: string) => {
+    const requestId = ++analysisRequestRef.current;
     setIsLoading(true);
     try {
       const analysis = await analyzeVideo(url);
+      if (requestId !== analysisRequestRef.current) return;
       setCurrentAnalysis(analysis);
+      setSelectedVideo(null);
       setLensOpen(true);
       setOverlayMode(true);
       setQuiz([]);
       setFlashcards([]);
+      quizGeneratedRef.current = null;
+      flashcardsGeneratedRef.current = null;
       toast.success("Video analyzed successfully!");
       loadHistory();
 
@@ -134,45 +178,75 @@ const Index = () => {
         await supabase.rpc("add_xp", { _user_id: user.id, _amount: 25 });
       } catch (e) { /* ignore */ }
 
-      if (analysis.transcript.length > 0) {
-        setQuizLoading(true);
-        setFlashcardsLoading(true);
-        generateQuiz(analysis.transcript).then(q => setQuiz(q)).catch(e => { console.error(e); toast.error("Quiz generation failed"); }).finally(() => setQuizLoading(false));
-        generateFlashcards(analysis.transcript)
-          .then((f) => {
-            setFlashcards(f);
-            if (f.length === 0) toast.error("No flashcards could be generated for this video.");
-          })
-          .catch((e) => { console.error(e); toast.error(e?.message || "Flashcard generation failed"); })
-          .finally(() => setFlashcardsLoading(false));
+    } catch (e) {
+      if (requestId === analysisRequestRef.current) {
+        toast.error(e instanceof Error ? e.message : "Failed to analyze video.");
       }
-    } catch (e: any) {
-      toast.error(e.message || "Failed to analyze video.");
     } finally {
-      setIsLoading(false);
+      if (requestId === analysisRequestRef.current) setIsLoading(false);
     }
   };
 
-  const handleSelectHistory = useCallback(async (analysis: VideoAnalysis) => {
+  const handleSelectHistory = useCallback((analysis: VideoAnalysis) => {
+    analysisRequestRef.current += 1;
+    quizGeneratingRef.current = null;
+    flashcardsGeneratingRef.current = null;
+    quizGeneratedRef.current = analysis.quiz?.length ? analysis.id : null;
+    flashcardsGeneratedRef.current = null;
+    setIsLoading(false);
+    setSelectedVideo(null);
     setCurrentAnalysis(analysis);
     setLensOpen(true);
     setOverlayMode(true);
-    setQuiz([]);
+    setQuiz(analysis.quiz || []);
     setFlashcards([]);
-
-    if (analysis.transcript.length > 0) {
-      setQuizLoading(true);
-      setFlashcardsLoading(true);
-      generateQuiz(analysis.transcript).then(q => setQuiz(q)).catch(e => console.error(e)).finally(() => setQuizLoading(false));
-      generateFlashcards(analysis.transcript)
-        .then((f) => {
-          setFlashcards(f);
-          if (f.length === 0) toast.error("No flashcards could be generated for this video.");
-        })
-        .catch((e) => { console.error(e); toast.error(e?.message || "Flashcard generation failed"); })
-        .finally(() => setFlashcardsLoading(false));
-    }
+    setQuizLoading(false);
+    setFlashcardsLoading(false);
   }, []);
+
+  const handleGenerateQuiz = useCallback(async () => {
+    const analysis = currentAnalysis;
+    if (!analysis?.transcript.length || quiz.length || quizGeneratingRef.current === analysis.id || quizGeneratedRef.current === analysis.id) return;
+    const requestId = analysisRequestRef.current;
+    quizGeneratingRef.current = analysis.id;
+    setQuizLoading(true);
+    try {
+      const questions = await generateQuiz(analysis.transcript);
+      if (requestId !== analysisRequestRef.current) return;
+      setQuiz(questions);
+      if (questions.length) quizGeneratedRef.current = analysis.id;
+      else toast.info("No quiz questions were available for this lecture.");
+    } catch (e) {
+      if (requestId === analysisRequestRef.current) {
+        toast.error(e instanceof Error ? e.message : "Quiz generation failed.");
+      }
+    } finally {
+      if (quizGeneratingRef.current === analysis.id) quizGeneratingRef.current = null;
+      if (requestId === analysisRequestRef.current) setQuizLoading(false);
+    }
+  }, [currentAnalysis, quiz]);
+
+  const handleGenerateFlashcards = useCallback(async () => {
+    const analysis = currentAnalysis;
+    if (!analysis?.transcript.length || flashcards.length || flashcardsGeneratingRef.current === analysis.id || flashcardsGeneratedRef.current === analysis.id) return;
+    const requestId = analysisRequestRef.current;
+    flashcardsGeneratingRef.current = analysis.id;
+    setFlashcardsLoading(true);
+    try {
+      const cards = await generateFlashcards(analysis.transcript);
+      if (requestId !== analysisRequestRef.current) return;
+      setFlashcards(cards);
+      if (cards.length) flashcardsGeneratedRef.current = analysis.id;
+      else toast.info("No flashcards were available for this lecture.");
+    } catch (e) {
+      if (requestId === analysisRequestRef.current) {
+        toast.error(e instanceof Error ? e.message : "Flashcard generation failed.");
+      }
+    } finally {
+      if (flashcardsGeneratingRef.current === analysis.id) flashcardsGeneratingRef.current = null;
+      if (requestId === analysisRequestRef.current) setFlashcardsLoading(false);
+    }
+  }, [currentAnalysis, flashcards]);
 
   const handleQuizComplete = async (score: number, total: number) => {
     if (currentAnalysis?.id) {
@@ -254,16 +328,41 @@ const Index = () => {
               <span className="hud-label">AI Study Companion</span>
             </div>
             <h2 className="font-display text-[1.7rem] leading-[1.12] sm:text-5xl font-bold text-foreground">
-              Turn any lecture into{" "}
-              <span className="text-gradient">complete chapter mastery.</span>
+              Find a lecture. Choose{" "}
+              <span className="text-gradient">when AI starts.</span>
             </h2>
             <p className="text-sm sm:text-base text-muted-foreground leading-relaxed max-w-xl mx-auto px-2 sm:px-0">
-              Paste any YouTube lecture and get the teacher's board notes, infographics, board-aligned quizzes, PYQs and a personal AI tutor — instantly.
+              Search YouTube or paste a link to preview first. Generate the study kit only when you’re ready.
             </p>
           </div>
         )}
 
-        <VideoInput onSubmit={handleAnalyze} isLoading={isLoading} />
+        <VideoInput onPreview={handlePreviewUrl} />
+
+        {selectedVideo && !overlayMode && (
+          <section className="max-w-4xl mx-auto w-full space-y-3 rounded-xl border border-accent/20 bg-card/70 p-3 sm:p-5 shadow-card animate-fade-in">
+            <div className="flex items-start gap-3">
+              {selectedVideo.thumbnail && (
+                <img src={selectedVideo.thumbnail} alt="" className="hidden sm:block h-14 w-24 rounded-md object-cover shrink-0" />
+              )}
+              <div className="min-w-0 flex-1">
+                <p className="hud-label text-accent">Ready to study · preview uses no AI</p>
+                <h3 className="mt-1 text-sm sm:text-base font-semibold text-foreground line-clamp-2">{selectedVideo.title}</h3>
+                {selectedVideo.channel && <p className="mt-1 text-xs text-muted-foreground truncate">{selectedVideo.channel}</p>}
+              </div>
+              <Button variant="ghost" size="icon" onClick={() => setSelectedVideo(null)} aria-label="Clear selected video" title="Clear selected video" className="shrink-0">
+                <X className="h-4 w-4" />
+              </Button>
+            </div>
+            <YouTubeEmbed ref={videoRef} videoUrl={selectedVideo.url} videoTitle={selectedVideo.title} onTimeUpdate={setVideoTime} />
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-t border-foreground/10 pt-3">
+              <p className="text-xs leading-relaxed text-muted-foreground">Generation checks the shared video cache first. Quizzes and flashcards are created only when you open them.</p>
+              <Button onClick={() => handleAnalyze(selectedVideo.url)} disabled={isLoading} className="shrink-0 gap-2 gradient-accent text-accent-foreground">
+                {isLoading ? <><Loader2 className="h-4 w-4 animate-spin" />Generating study kit…</> : <><Sparkles className="h-4 w-4" />Generate AI Study Kit</>}
+              </Button>
+            </div>
+          </section>
+        )}
 
         <AdBanner placement="home" />
 
@@ -287,7 +386,7 @@ const Index = () => {
                 <div className="absolute inset-0 grid-noise pointer-events-none" />
                 <div className="relative flex-1 flex flex-col">
                   <h3 className="hud-label mb-3">Discover Lectures</h3>
-                  <YouTubeSearch onSelect={handleAnalyze} />
+                  <YouTubeSearch onSelect={handlePreviewVideo} />
                   <div className="mt-auto pt-5">
                     <div className="rounded-2xl border border-accent/20 bg-gradient-to-br from-accent/15 to-transparent p-4">
                       <p className="font-mono-hud text-[10px] uppercase tracking-widest text-accent mb-1">Pro Tip</p>
@@ -349,6 +448,8 @@ const Index = () => {
             analysisId={currentAnalysis.id}
             onQuizComplete={handleQuizComplete}
             onSeekVideo={(sec) => videoRef.current?.seekTo(sec)}
+            onGenerateQuiz={handleGenerateQuiz}
+            onGenerateFlashcards={handleGenerateFlashcards}
           />
         </Suspense>
       )}

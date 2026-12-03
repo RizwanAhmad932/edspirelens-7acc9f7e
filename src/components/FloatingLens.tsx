@@ -3,6 +3,7 @@ import { X, Minimize2, Maximize2, GripVertical, BookOpen, Search, BrainCircuit, 
 import { downloadCramKit } from "@/lib/cramKit";
 import { toast } from "sonner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Button } from "@/components/ui/button";
 import SummaryPanel from "./SummaryPanel";
 import NotesPanel from "./NotesPanel";
 import TopicSearch from "./TopicSearch";
@@ -37,15 +38,22 @@ interface FloatingLensProps {
   onQuizComplete?: (score: number, total: number) => void;
   analysisId?: string;
   onSeekVideo?: (seconds: number) => void;
+  onGenerateQuiz?: () => void;
+  onGenerateFlashcards?: () => void;
 }
 
-const FloatingLens = ({ isOpen, onClose, summary, notes, transcript, quiz, quizLoading, flashcards, flashcardsLoading, videoTitle, onQuizComplete, analysisId, onSeekVideo }: FloatingLensProps) => {
+const FloatingLens = ({ isOpen, onClose, summary, notes, transcript, quiz, quizLoading, flashcards, flashcardsLoading, videoTitle, onQuizComplete, analysisId, onSeekVideo, onGenerateQuiz, onGenerateFlashcards }: FloatingLensProps) => {
   const [minimized, setMinimized] = useState(false);
   const [position, setPosition] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
   const dragRef = useRef<HTMLDivElement>(null);
   const offsetRef = useRef({ x: 0, y: 0 });
   const isMobile = useIsMobile();
+
+  const handleTabChange = useCallback((value: string) => {
+    if (value === "quiz") onGenerateQuiz?.();
+    if (value === "flashcards") onGenerateFlashcards?.();
+  }, [onGenerateQuiz, onGenerateFlashcards]);
 
   useEffect(() => {
     if (!isMobile) {
@@ -104,7 +112,7 @@ const FloatingLens = ({ isOpen, onClose, summary, notes, transcript, quiz, quizL
 
           {!minimized && (
             <div className="p-4 overflow-y-auto" style={{ height: "calc(85vh - 56px)" }}>
-              <Tabs defaultValue="notes" className="w-full">
+              <Tabs defaultValue="notes" onValueChange={handleTabChange} className="w-full">
                 <TabsList className="w-full grid grid-cols-3 mb-4 bg-secondary/50 rounded-lg h-10">
                   <TabsTrigger value="notes" className="text-xs gap-1 rounded-md data-[state=active]:bg-card data-[state=active]:shadow-sm">
                     <FileText className="h-3.5 w-3.5" /> Notes
@@ -159,10 +167,13 @@ const FloatingLens = ({ isOpen, onClose, summary, notes, transcript, quiz, quizL
                   ) : quiz.length > 0 ? (
                     <Lazy><QuizPanel questions={quiz} onComplete={onQuizComplete} videoTitle={videoTitle} analysisId={analysisId} /></Lazy>
                   ) : (
-                    <p className="text-xs text-muted-foreground text-center py-8">No quiz available yet.</p>
+                    <div className="flex flex-col items-center gap-2 py-8 text-center">
+                      <p className="text-xs text-muted-foreground">Build a quiz from this lecture when you’re ready.</p>
+                      <Button size="sm" variant="outline" onClick={onGenerateQuiz} disabled={!onGenerateQuiz}>Generate quiz</Button>
+                    </div>
                   )}
                 </TabsContent>
-                <TabsContent value="flashcards"><Lazy><FlashcardPanel flashcards={flashcards} loading={flashcardsLoading} deckId={analysisId} /></Lazy></TabsContent>
+                <TabsContent value="flashcards"><Lazy><FlashcardPanel flashcards={flashcards} loading={flashcardsLoading} deckId={analysisId} onGenerate={onGenerateFlashcards} /></Lazy></TabsContent>
                 <TabsContent value="chat"><Lazy><ChatPanel videoTitle={videoTitle} transcript={transcript} onSeekVideo={onSeekVideo} /></Lazy></TabsContent>
                 <TabsContent value="infographic"><Lazy><InfographicPanel chapterTitle={videoTitle} summary={summary} /></Lazy></TabsContent>
                 <TabsContent value="pyq"><Lazy><PYQPanel chapterTitle={videoTitle} transcript={transcript} /></Lazy></TabsContent>
@@ -207,7 +218,7 @@ const FloatingLens = ({ isOpen, onClose, summary, notes, transcript, quiz, quizL
 
         {!minimized && (
           <div className="p-4 max-h-[70vh] overflow-y-auto">
-            <Tabs defaultValue="notes" className="w-full">
+            <Tabs defaultValue="notes" onValueChange={handleTabChange} className="w-full">
               <TabsList className="w-full grid grid-cols-4 mb-2 bg-secondary/50 rounded-lg h-9">
                 <TabsTrigger value="notes" className="text-[10px] gap-1 rounded-md data-[state=active]:bg-card data-[state=active]:shadow-sm px-1">
                   <FileText className="h-3 w-3" /> Notes
@@ -260,10 +271,13 @@ const FloatingLens = ({ isOpen, onClose, summary, notes, transcript, quiz, quizL
                 ) : quiz.length > 0 ? (
                   <Lazy><QuizPanel questions={quiz} onComplete={onQuizComplete} videoTitle={videoTitle} analysisId={analysisId} /></Lazy>
                 ) : (
-                  <p className="text-xs text-muted-foreground text-center py-8">No quiz available yet.</p>
+                  <div className="flex flex-col items-center gap-2 py-8 text-center">
+                    <p className="text-xs text-muted-foreground">Build a quiz from this lecture when you’re ready.</p>
+                    <Button size="sm" variant="outline" onClick={onGenerateQuiz} disabled={!onGenerateQuiz}>Generate quiz</Button>
+                  </div>
                 )}
               </TabsContent>
-              <TabsContent value="flashcards"><Lazy><FlashcardPanel flashcards={flashcards} loading={flashcardsLoading} deckId={analysisId} /></Lazy></TabsContent>
+              <TabsContent value="flashcards"><Lazy><FlashcardPanel flashcards={flashcards} loading={flashcardsLoading} deckId={analysisId} onGenerate={onGenerateFlashcards} /></Lazy></TabsContent>
               <TabsContent value="chat"><Lazy><ChatPanel videoTitle={videoTitle} transcript={transcript} onSeekVideo={onSeekVideo} /></Lazy></TabsContent>
               <TabsContent value="infographic"><Lazy><InfographicPanel chapterTitle={videoTitle} summary={summary} /></Lazy></TabsContent>
               <TabsContent value="pyq"><Lazy><PYQPanel chapterTitle={videoTitle} transcript={transcript} /></Lazy></TabsContent>

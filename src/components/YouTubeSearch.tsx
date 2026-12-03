@@ -16,8 +16,15 @@ interface Video {
   url: string;
 }
 
+export interface VideoSelection {
+  url: string;
+  title: string;
+  channel: string;
+  thumbnail: string;
+}
+
 interface Props {
-  onSelect: (url: string) => void;
+  onSelect: (video: VideoSelection) => void;
 }
 
 const YouTubeSearch = ({ onSelect }: Props) => {
@@ -67,13 +74,15 @@ const YouTubeSearch = ({ onSelect }: Props) => {
       {videos.length > 0 && (
         <div className="space-y-2 animate-fade-in max-h-[22rem] overflow-y-auto pr-1">
           <p className="font-mono-hud text-[10px] uppercase tracking-widest text-muted-foreground px-1">
-            Top {videos.length} results — tap to analyze
+            Top {videos.length} results — select a lecture to preview
           </p>
           {videos.map((v) => (
-            <button
+            <Button
               key={v.videoId}
-              onClick={() => onSelect(v.url)}
-              className="w-full flex gap-3 p-2 rounded-2xl bg-background/50 border border-foreground/10 hover:border-accent/50 transition-all text-left group"
+              type="button"
+              variant="ghost"
+              onClick={() => onSelect({ url: v.url, title: v.title, channel: v.channel, thumbnail: v.thumbnail })}
+              className="w-full h-auto flex gap-3 p-2 rounded-md bg-background/50 border border-foreground/10 hover:border-accent/50 transition-all text-left group whitespace-normal"
             >
               <div className="relative shrink-0 w-24 aspect-video rounded-lg overflow-hidden bg-muted">
                 <img src={v.thumbnail} alt={v.title} loading="lazy" className="absolute inset-0 w-full h-full object-cover" />
@@ -94,7 +103,7 @@ const YouTubeSearch = ({ onSelect }: Props) => {
                   {v.published && <span className="flex items-center gap-1"><Clock className="h-3 w-3" />{v.published}</span>}
                 </div>
               </div>
-            </button>
+            </Button>
           ))}
         </div>
       )}

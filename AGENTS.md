@@ -5,3 +5,4 @@
 - Render Cram Kit PDFs from browser-rendered HTML, so non-ASCII math symbols and numerical notation do not depend on limited PDF fonts.
 - Keep AI provider endpoints allowlisted server-side; make independent answer review bounded and never treat model agreement as source verification.
 - Cache successful shared YouTube analysis by canonical video ID in a server-only cache, while keeping user history and scores separate.
+- Keep video preview separate from AI analysis; start analysis only on explicit user action and generate optional study tools on demand to avoid unwanted model calls.

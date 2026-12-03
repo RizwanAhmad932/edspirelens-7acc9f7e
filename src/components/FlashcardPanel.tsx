@@ -18,6 +18,7 @@ interface FlashcardPanelProps {
   flashcards: Flashcard[];
   loading?: boolean;
   deckId?: string;
+  onGenerate?: () => void;
 }
 
 type Rating = "again" | "hard" | "good";
@@ -32,7 +33,7 @@ function saveState(key: string, state: Record<number, CardState>) {
   try { localStorage.setItem(key, JSON.stringify(state)); } catch { /* ignore */ }
 }
 
-const FlashcardPanel = ({ flashcards, loading, deckId }: FlashcardPanelProps) => {
+const FlashcardPanel = ({ flashcards, loading, deckId, onGenerate }: FlashcardPanelProps) => {
   const storageKey = `srs:${deckId || "default"}:${flashcards.length}`;
   const [state, setState] = useState<Record<number, CardState>>(() => loadState(storageKey));
   const [step, setStep] = useState(0);
@@ -100,7 +101,12 @@ const FlashcardPanel = ({ flashcards, loading, deckId }: FlashcardPanelProps) =>
   }
 
   if (flashcards.length === 0 || !card) {
-    return <p className="text-xs text-muted-foreground text-center py-8">No flashcards available yet.</p>;
+    return (
+      <div className="flex flex-col items-center gap-2 py-8 text-center">
+        <p className="text-xs text-muted-foreground">Build flashcards from this lecture when you’re ready.</p>
+        <Button size="sm" variant="outline" onClick={onGenerate} disabled={!onGenerate}>Generate flashcards</Button>
+      </div>
+    );
   }
 
   const mastered = Object.values(state).filter((s) => (s.streak ?? 0) >= 2).length;
